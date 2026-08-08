@@ -1,0 +1,284 @@
+clc;
+close all;
+clear all;
+% [filename,pathname]=uigtfile('im1.jpeg','Select test file');
+I1=imread("im1.jpg");
+I1=imresize(I1,[256 256]);
+if size(I1,3)==3
+    Ig=rgb2gray(I1);
+else
+    Ig=I1;
+end
+figure;
+imshow(Ig)
+title('Input Image');
+
+I=Ig;
+
+% homo morphoing filtering
+I=im2double(I);
+
+% log filtering
+I=log(1+I);
+M=2*size(I,1)+1;
+N=2*size(I,2)+1;
+sigma=10;
+[X,Y]=meshgrid(1:N,1:M);
+centerX=ceil(N/2);
+centerY=ceil(M/2);
+guassianNumerator=(X-centerX).^2 + (Y-centerY).^2 ;
+H=exp(-guassianNumerator./(2*sigma.^2));
+H=1-H;
+
+% fftstep
+H=fftshift(H);
+
+% multiplication with filter coefficient and ifft
+If=fft2(I,M,N);
+Iout=real(ifft2(repmat(H,[1,1,1]).*If));
+Iout=Iout(1:size(I,1),1:size(I,2));
+
+% exponential
+Ihmf=exp(Iout)-1;
+figure;
+imshow(Ihmf);
+title('Homomorphic filtered Image');
+% imshowpair(I,Ihmf,'montage');
+% title('Input & homomorphic filtered Image');
+
+G=Ihmf;
+%TOP HAT Transform
+stE1=strel('disk',5);
+TOP=imtophat(G,stE1);
+figure;
+imshow(TOP,[]);
+title('Tophat Transformed Image')
+
+% bottom hat transform
+BOT=imbothat(TOP,stE1);
+figure;
+imshow(BOT,[]);
+title('Bottomhat transform image');
+
+% Combining all the above results & take adaptive histogram equalisation
+
+EnImage=(G+TOP)-BOT;
+HE=adapthisteq(EnImage);
+figure;
+imshow(HE,[])
+title('Enhanched Image');
+%Binary masking for clustering using Kmeans
+BinR=imbinarize(Ig,0.7);
+figure;
+imshow(BinR,[]);
+title('Binary Image');
+Ero=bwareaopen(BinR,300);
+clab=bwlabel(Ero);
+gray=Ig;
+gray=double(gray);
+% copy value into an array
+array=gray(:);
+
+% distth=25;
+i=0;j=0; % initialize iteration counters
+
+tic
+while(true)
+    seed=mean(array); %Initialize seed point
+    i=i+1; %Incriment counter for each iteration
+while(true)
+    j=j+1; %initialize counter for each iteration
+dist=(sqrt((array-seed).^2));
+%find distance btw seed & Gray value
+
+distth=(sqrt(sum((array-seed).^2)/numel(array)));
+%find bandwidth for club
+%distth=max(dist(:))/5
+
+qualified=dist<distth; %check value are in selected bandwidth or not
+newseed=mean(array(qualified));
+%update mean
+if isnan(newseed) %check mean is not a NaN value
+    break;
+end
+if seed == newseed||j>10
+    %condition for convergence and maximum iteration
+    j=0;
+    array(qualified)=[]; %Remove values which have assigned to a cluster
+    center(i)=newseed; %store center of cluster
+    break;
+end
+seed=newseed;%Update seed
+end
+if isempty(array)|| i>10 %check maximum number of clusters
+    i=0; %Reset counter
+    break;
+end
+end
+toc
+centeer=sort(center); %sort centers
+newcenter=diff(center);
+%findout differences btw two consecutive centers
+
+intercluster=(max(gray(:)/10));
+%findout Minimum distance btw two cluster centers
+
+center(newcenter<=intercluster)=[];
+%discard cluster center less than distance
+
+%Make a clustered image using these centers
+vector=repmat(gray(:),[1,numel(center)]);
+%replicate vector for parallel operation
+
+centers=repmat(center,[numel(gray),1]);
+distance=((vector-centers).^2);
+%find distance btw center & pivel value
+[~,lb]=min(distance,[],2);
+%choose cluster index of minimum distance
+
+lb=reshape(lb,size(gray));
+%reshape the lebelled index vector
+%lb is the final clustered output
+
+figure;
+imshow(lb,[]);
+title('K-means clustering image');
+
+mask=lb>(max(max(lb)-1));
+Bound=edge(mask,'Sobel');
+figure;
+imshow(Bound,[]);
+title('Boundary Image');
+
+AdR=regionprops(mask,'All');
+[B,l,N]=bwboundaries(mask);
+figure;
+imshow(Ig);
+hold on;
+title('Detected Boundary');
+
+Kh=1;
+for k=1:length(AdR)
+    boundary=B{k};
+    plot(boundary(:,2),boundary(:,1),'r','Linewidth',2);
+for sw=1:length(boundary)
+    signature(Kh)=abs(AdR(k).Centroid(1)-boundary(sw,1));
+
+Kh=Kh+1;
+end
+end
+signature=signature/max(signature);
+figure;
+plot(signature,'Linewidth',2);
+title('Signature of boundary');
+
+[pxx]=pwelch(signature);
+figure;
+plot(10*log10(pxx),'Linewidth',3);
+xlabel('Fractal Frequency (Hz)');
+ylabel('PSD in dB');
+title('Fractal PSD');
+Aal=0;
+Dal=0;
+%geometric features
+for mx=1:N
+%area
+    Ar=AdR(mx).Area;
+    Aal=[Aal+Ar];
+%diameter
+ Di=AdR(mx).EquivDiameter;
+ Dal=[Dal+Di];
+ %PA ratio
+ PA_ratio=AdR(mx).Perimeter/Ar;
+ Major_ax_len=AdR(mx).MajorAxisLength;
+ Minor_ax_len=AdR(mx).MinorAxisLength;
+
+ %LS ratio
+ LS_ratio= Major_ax_len/ Minor_ax_len;
+ ENC=pi*Di; %ENC CIRCUMFERENCE
+ %all these features are stored in the below variable
+ Geo_features(mx,:)=[Ar Di PA_ratio  Major_ax_len  Minor_ax_len LS_ratio ENC];
+end
+%KNN classification
+
+N1=3; N2=3; %Class sizes 
+load classdata
+t=[repmat(0,N1,1);repmat(1,N2,1)];
+N=size(x,1);
+%plot the data
+ma={'ka','ks'};
+fc={[0 0 0],[1 1 1]};
+tv=unique(t);
+Xv=Aal;
+Yv=Dal;
+%loop over test points
+Kvals=[2];
+for Kv=1:length(Kvals)
+    classes=zeros(size(Xv));
+    K=Kvals(Kv);
+for i=1:length(Xv(:))
+    this=[Xv(i) Yv(i)];
+    dists=sum((x-repmat(this,N,1)).^2,2);
+    [d I]=sort(dists,'ascend');
+    [a,b]=histogram(t(I(1:k)));
+    pos=find(a==max(a));
+if length(pos)>1
+    order=randperm(length(pos));
+    pos=pos(order(1));
+end
+classes(i)=b(pos);
+end
+figure;
+hold on
+for i=1:length(tv)
+    pos=find(t==tv(i));
+    plot(x(pos,1),x(pos,2),ma{i},'markerfacecolor',fc{i});
+hold on
+end
+%counter(Xv,Yv,classes,[0.5 0.5],'k')
+ti=sprintf('k=%g',k);
+title(['KNN classification with' ti]);
+end
+It=[Xv Yv];
+for lk=1:6
+    deisM(lk,:)=x(lk,:)-It;
+end
+[c,Ind]=min(abs(deisM));
+
+%case comparison
+switch Ind(1)
+    case 1
+        classout='Cancer';
+    case 2
+        classout='Cancer';
+    case 3
+        classout='Cancer';
+    case 4
+        classout='Normal';
+    case 5
+        classout='Normal';
+    case 6
+        classout='Normal';
+end
+Rs=sprintf('Predicted result of Breast Mammogram is %s',classout);
+msgbox(Rs);
+E1=entropy(uint8(I));
+E2=entropy(uint8(HE)*1e1);
+E3=entropy(uint(lb)*0.4e1);
+EBCM1=EBCM(Ig);
+EBCM2=EBCM(HE);
+EBCM3=EBCM(lb);
+
+SD1=min(std(double(Ig)))*1e2;
+SD2=min(std(double(HE)))*1e2;
+SD3=min(std(double(lb)))*1e2;
+
+R1spt=sprintf('\t\t\t\\t\tEntropy\tStandard deviations\n');
+R2spt=sprintf('Original\t\t\t\t%1.2f\t%1.2f\n',E1,EBCM1,SD1);
+R3spt=sprintf('Homomorphic Filtered\t\t\t\t%1.2f\t%1.2f\n',E2,EBCM2,SD2);
+R4spt=sprintf('Proposed\t\t\t\t%1.2f\t%1.2f\n',E3,EBCM3,SD3);
+[R1spt R2spt R3spt R4spt];
+
+
+
+
